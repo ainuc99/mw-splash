@@ -1,0 +1,9 @@
+# NOTICE
+
+mw-splash is licensed under the MIT License (see `LICENSE`).
+
+The "Multiware" / "云固件" names and the logo in `assets/mw-logo.png` (including
+its derived bitmap data in `src/SplashLogo.h`) are brand assets of the Multiware
+project. The MIT License does not grant permission to use them as trademarks,
+except as required for reasonable and customary use in describing the origin of
+this work.

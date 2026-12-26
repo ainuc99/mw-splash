@@ -53,3 +53,12 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# mw-splash build output
+/build/
+*.efi
+
+# vendored gnu-efi in-tree build directories
+/third_party/gnu-efi/x86_64/
+/third_party/gnu-efi/ia32/
+/third_party/gnu-efi/aarch64/
