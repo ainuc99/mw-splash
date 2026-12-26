@@ -5,7 +5,8 @@
  * Upstream commit: 2b03e996a10ff9e82cd58feb094fa1b1376d3679
  * Copyright (c) 2026, IO-ZetZor
  * SPDX-License-Identifier: BSD-2-Clause
- * Modifications for mw-splash: gnu-efi memory/log shims, mw-splash size limits.
+ * Modifications for mw-splash: gnu-efi memory/log shims, mw-splash size limits,
+ * VBG/DEFLATE prototypes.
  */
 #ifndef ANIM_DECODE_H
 #define ANIM_DECODE_H
@@ -137,6 +138,12 @@ VOID gif_free (anim_t *a);
 anim_t *mp4_load (UINT8 *data, UINTN size, UINTN tgt_w, UINTN tgt_h);
 
 icon_t *png_load (UINT8 *data, UINTN size);
+EFI_STATUS png_decompress (UINT8 *input, UINTN input_size,
+                           UINT8 *output, UINTN *output_size);
+
+anim_t *vbg_load (UINT8 *data, UINTN size);
+int vbg_advance (anim_t *a);
+VOID vbg_free (anim_t *a);
 
 //
 // Static JPEG/BMP loaders (mw-splash adapters)

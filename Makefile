@@ -53,7 +53,8 @@ APP_SRCS      := \
   src/decoders/jpeg_image.c \
   src/decoders/mjpeg_decoder.c \
   src/decoders/mp4_decoder.c \
-  src/decoders/png_decoder.c
+  src/decoders/png_decoder.c \
+  src/decoders/vbg_decoder.c
 APP_OBJS      := $(patsubst %.c,$(BUILD_DIR)/%.o,$(APP_SRCS))
 APP_SO        := $(BUILD_DIR)/$(APP).so
 APP_EFI       := $(BUILD_DIR)/$(APP).efi

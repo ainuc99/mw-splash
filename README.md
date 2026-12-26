@@ -14,8 +14,8 @@
 ## 特性
 
 - 自动查找 ESP 的 `\EFI\MW\splash.*`，按**文件内容**识别格式（扩展名不参与判断）；
-- 优先级：视频/动态媒体（MP4/MJPEG、GIF）> 静态图片（PNG、BMP、JPEG）> 内嵌 logo；
-- 视频/GIF 播放一遍后链式加载主程序；静态图片从首帧显示起停留 3 秒后加载；
+- 优先级：视频/动态媒体（MP4/MJPEG、GIF、VBG）> 静态图片（PNG、BMP、JPEG）> 内嵌 logo；
+- 视频/GIF/VBG 播放一遍后链式加载主程序；静态图片从首帧显示起停留 3 秒后加载；
 - 播放/停留期间按任意键立即结束 splash，直接跳转主程序；
 - 媒体损坏/不支持/超限时逐级降级回退，不阻塞主程序启动；
 - 内嵌 1bpp PackBits RLE logo 兜底（运行期行程解码并按位直写，不分配缩放缓冲）；
@@ -32,13 +32,15 @@
 | `src/splash_media.c` | `\EFI\MW\splash.*` 发现、内容嗅探、候选排序与播放/停留调度 |
 | `src/splash_gfx.c` | GOP 表面定位、内嵌 logo 绘制、cover 缩放与像素格式转换 |
 | `src/splash_input.c` | 单调毫秒时钟、任意键跳过检测 |
-| `src/decoders/` | 解码器：PNG/BMP/JPEG、GIF、MJPEG/MP4（含 Visor 移植文件，见许可） |
+| `src/decoders/` | 解码器：PNG/BMP/JPEG、GIF、MJPEG/MP4、VBG（含 Visor 移植文件，见许可） |
 | `src/SplashLogo.h` | 内嵌 logo 数据（**生成物**，由 `make logo` 生成，勿手改） |
 | `src/MwVersion.h` | mw-splash 版本号（独立维护） |
 | `assets/mw-logo.png` | 内嵌 logo 源图（换图后运行 `make logo`） |
 | `tools/gen_splash_logo.py` | 内嵌 logo 生成器（需 Python 3 + Pillow，仅生成期使用） |
+| `tools/vbg_encode.py` | VBG 背景编码工具（来自 Visor-BootManager；需 Python 3 + numpy + ffmpeg，仅生成期使用） |
 | `third_party/gnu-efi/` | 内置的 gnu-efi 源码（含许可，见其 `LICENSE` 与 `third_party/README.md`） |
-| `LICENSES/BSD-2-Clause.txt` | 移植自 Visor-BootManager 的解码器文件许可文本 |
+| `NOTICE` | 第三方代码归属、品牌声明与再分发要求 |
+| `LICENSES/BSD-2-Clause.txt` | 移植自 Visor-BootManager 的解码器与工具文件许可文本（BSD-2-Clause 全文） |
 | `Makefile` | 使用内置 gnu-efi 构建（X64 / IA32 / AArch64） |
 | `docs/SPLASH_MEDIA_REQUIREMENTS.md` | 动态背景/视频支持的需求、设计与验证说明 |
 
@@ -96,7 +98,7 @@ cp build/x86_64/mw-splash.efi /path/to/esp/EFI/BOOT/BOOTX64.EFI
 - 搜索范围：加载器所在 ESP 的 `\EFI\MW\` 直接子文件（大小写不敏感，不递归子目录）；
 - 优先级：**视频/动态媒体 > 静态图片 > 内嵌 logo**；同类别多个候选按文件名升序逐个
   尝试，失败继续下一个，全部失败回退内嵌 logo；
-- 视频/GIF 只播放一遍，播完后链式加载主程序；静态图片从首帧显示起停留 **3 秒**后
+- 视频/GIF/VBG 只播放一遍，播完后链式加载主程序；静态图片从首帧显示起停留 **3 秒**后
   链式加载；
 - 播放/停留期间按**任意键**立即结束 splash 并跳转主程序；
 - 无可用 GOP 帧缓存时跳过媒体播放与等待，直接链式加载；
@@ -106,14 +108,23 @@ cp build/x86_64/mw-splash.efi /path/to/esp/EFI/BOOT/BOOTX64.EFI
 |---|---|---|
 | 视频/动态 | **MP4（ISO BMFF）** | 视频轨必须为 **MJPEG**（baseline JPEG）；不支持 H.264/H.265/HEVC；无音频（静音）；可用 `ffmpeg -c:v mjpeg` 转码 |
 | 视频/动态 | **GIF87a/89a** | 动画 GIF 按动态媒体处理（优先于静态图片）；支持透明/帧处置/帧延时；只播放一遍 |
+| 视频/动态 | **VBG** | Visor 背景格式 v1–v3（魔数 `VISORVBG`）：JPEG 关键帧 + 瓦片量化差分 + 可选运动补偿（DEFLATE 压缩），体积小、解码快；由 `tools/vbg_encode.py` 生成；只播放一遍 |
 | 静态图片 | **PNG** | 8/16-bit 灰度、8-bit RGB、8-bit 灰度+Alpha、8-bit RGBA、非隔行与 Adam7；不支持调色板 PNG |
 | 静态图片 | **BMP** | 未压缩 24/32bpp、bottom-up |
 | 静态图片 | **JPEG** | baseline（SOF0/SOF1）；不支持 progressive |
 
 限制：文件 ≤128 MiB；单帧尺寸 ≤8192×8192、像素总数 ≤16M、帧数 ≤16384；媒体画面
-按 cover（等比铺满、居中裁剪）全屏显示，不叠加文字/logo，无音频，不支持 VBG 与调色板 PNG。
+按 cover（等比铺满、居中裁剪）全屏显示，不叠加文字/logo，无音频，不支持调色板 PNG。
 详细需求、格式边界与验收矩阵见
 [`docs/SPLASH_MEDIA_REQUIREMENTS.md`](docs/SPLASH_MEDIA_REQUIREMENTS.md)。
+
+生成 VBG 背景（需 `ffmpeg`/`ffprobe`、Python 3 + numpy）：
+
+```bash
+python3 tools/vbg_encode.py input.mp4 splash.vbg --fps 10 --scale 640x360
+# 关闭运动补偿（体积略大，编码更快）：
+python3 tools/vbg_encode.py input.mp4 splash.vbg --fps 10 --scale 640x360 --mv-range 0
+```
 
 ### 内置 logo（无可用媒体时的默认画面）
 1. 替换 `assets/mw-logo.png`（建议使用黑白 logo；生成器会从四周 flood fill 去除外侧
@@ -162,6 +173,7 @@ make EXTRA_CFLAGS=-DMW_SPLASH_DEBUG
   - 无媒体：内嵌 logo 居中显示并快速链式加载 `\EFI\MW\MW.x64.efi`；
   - PNG（含透明/灰度）/ BMP（24/32bpp）/ JPEG：全屏 cover 显示，停留约 3 秒后加载；
   - GIF（3 帧 900ms）与 MJPEG MP4（2 秒）：按帧播放一遍后加载；
+  - VBG（v3 含运动补偿/无运动补偿、v1 flat delta）：按帧播放后加载，按键可跳过；
   - 视频与图片共存时视频优先；H.264/损坏候选回退到图片/内嵌 logo；
   - 内容与扩展名不一致（如 `splash.png` 为 MP4）按内容处理；
   - 播放/停留期间按任意键立即跳过；播放开始前已排队按键被清空；
@@ -169,9 +181,15 @@ make EXTRA_CFLAGS=-DMW_SPLASH_DEBUG
 
 ## 许可
 
-项目代码采用 MIT 许可，见 `LICENSE`。移植自 Visor-BootManager 的解码器文件
+项目代码采用 MIT 许可，见 `LICENSE`。移植自 Visor-BootManager 的解码器与工具文件
 （`src/decoders/mjpeg_decoder.c`、`mp4_decoder.c`、`gif_decoder.c`、`png_decoder.c`、
-`anim.c`、`anim.h`、`anim_decode.h`）采用 BSD-2-Clause，版权与许可文本见 `NOTICE`
-与 `LICENSES/BSD-2-Clause.txt`。`third_party/gnu-efi/` 内的 gnu-efi 源码保留其原有
+`vbg_decoder.c`、`anim.c`、`anim.h`、`anim_decode.h`、`tools/vbg_encode.py`）保留
+原版权声明并继续采用 BSD-2-Clause，版权与许可文本见 `NOTICE` 与
+`LICENSES/BSD-2-Clause.txt`。
+`third_party/gnu-efi/` 内的 gnu-efi 源码保留其原有
 许可（详见 `third_party/gnu-efi/LICENSE` 与 `third_party/gnu-efi/licenses/`）。
 品牌名称与 logo 素材的使用说明见 `NOTICE`。
+
+再分发要求：分发源码时须保留 `LICENSE`、`NOTICE` 与 `LICENSES/BSD-2-Clause.txt`；
+分发编译产物（如 `mw-splash.efi`）时须随附上述文件，以满足 BSD-2-Clause 对二进制
+分发的要求。

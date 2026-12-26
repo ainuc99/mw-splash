@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | **已实现（2026-12-26；按第 7 节建议默认项落地）** |
+| 状态 | **已实现（2026-12-26；含 Visor 同等格式支持，VBG v1–v3 已移植）** |
 | 日期 | 2026-12-26 |
 | 适用范围 | `mw-splash` 项目（gnu-efi 构建，X64 / IA32 / AArch64） |
 | 参考实现 | GitHub [`IO-ZetZor/Visor-BootManager`](https://github.com/IO-ZetZor/Visor-BootManager)（BSD-2-Clause，调研提交 `2b03e996a10ff9e82cd58feb094fa1b1376d3679`，2026-12-10） |
@@ -73,7 +73,7 @@
   内容归类为「视频/动态媒体」「静态图片」或「未知/不支持」。
 - **FR-1.3 优先级**：
 
-  1. **视频/动态媒体**（MP4/MJPEG、GIF；VBG 未纳入，见 Q2）；
+  1. **视频/动态媒体**（MP4/MJPEG、GIF、VBG，见 Q2）；
   2. **静态图片**（PNG、BMP、JPEG，见 Q2）；
   3. **内嵌默认 logo**（`src/SplashLogo.h`）。
 
@@ -94,17 +94,17 @@
 |---|---|---|---|
 | 视频/动态 | **MP4（ISO BMFF）** | 偏移 4..7 为 `ftyp` | **仅支持 MJPEG 视频轨**（`jpeg` / `mjpa` / `mjpb`，baseline JPEG 解码）；**不支持 H.264/H.265/HEVC**（`avc1`/`hev1`/`hvc1` 直接拒绝）；无音频；只播放一遍 |
 | 视频/动态 | **GIF87a/89a** | 偏移 0..2 为 `GIF` | 动画 GIF 按“视频/动态媒体”类别优先于静态图片；支持 LZW、透明、帧处置（disposal）、帧延时与循环字段（但仍只播放一遍） |
-| 视频/动态（可选） | **VBG** | 偏移 0..7 为 `VISORVBG` | Visor 自有格式（JPEG 关键帧 + 差分/瓦片/运动补偿，DEFLATE 压缩）；见 Q2 |
+| 视频/动态 | **VBG** | 偏移 0..7 为 `VISORVBG` | Visor 背景格式 v1–v3（JPEG 关键帧 + 全帧差分/瓦片量化差分/运动补偿，DEFLATE 压缩）；由 `tools/vbg_encode.py` 生成；见 Q2 |
 | 静态图片 | **PNG** | 89 50 4E 47 0D 0A 1A 0A | 参考解码器支持：8/16-bit 灰度、8-bit RGB、8-bit 灰度+Alpha、8-bit RGBA、非隔行与 Adam7 隔行；**不支持调色板 PNG**（color type 3，见 Q13） |
 | 静态图片 | **BMP** | `BM` | 未压缩 24/32bpp、正向（bottom-up）BMP；不支持 RLE/压缩、top-down |
-| 静态图片（建议） | **JPEG（baseline）** | `FF D8` | 复用 MJPEG 解码器；不支持 progressive JPEG（`SOF2`）；Visor 原版静态加载不含 JPEG，见 Q2 |
+| 静态图片 | **JPEG（baseline）** | `FF D8` | 复用 MJPEG 解码器；不支持 progressive JPEG（`SOF2`）；Visor 原版静态加载不含 JPEG，已按 Q2 纳入 |
 | 默认兜底 | 内嵌 1bpp logo | 不可用时 | `src/SplashLogo.h`，保持现有绘制方式 |
 
 **大小与安全上限（建议，见 Q7）**：
 
 - 媒体文件大小 ≤ 128 MiB；
 - 单帧/图片宽、高 ≤ 8192 像素，单帧像素总数 ≤ `16×1024×1024`（16M 像素）；
-- 视频/GIF 帧数 ≤ 16384；
+- 视频/GIF/VBG 帧数 ≤ 16384；
 - 帧延时：MP4 取容器 `stts`（1–60000 ms）；GIF 取 `delay_cs×10 ms`（`delay_cs ≤ 1`
   按 100 ms，上限 60000 ms）；播放调度最小帧间隔 10 ms；
 - 超出上限视为该候选失败并降级；所有尺寸/偏移/长度运算必须先做溢出检查，再分配内存。
@@ -115,7 +115,7 @@
   - 建议采用与 Visor 背景一致的 **cover**（等比铺满、溢出部分居中裁剪）；
   - 如偏好完整不裁剪，可改 **contain**（等比适配、空白处填充黑色）。
   - 最终采用 **cover**（见 Q4）。
-- **帧播放（视频/GIF）**：从第 1 帧开始顺序播放，**只播放一遍**，忽略文件内循环标志；
+- **帧播放（视频/GIF/VBG）**：从第 1 帧开始顺序播放，**只播放一遍**，忽略文件内循环标志；
   每帧按文件内延时显示；解码/上屏落后时允许跳帧追赶（单次最多跳过 8 帧，参考
   Visor），但**必须显示最后一帧并等其帧延时结束**后才跳转。
 - **静态图片**：解码完成后立即显示；从首帧显示完成起停留 3000 ms。
@@ -209,19 +209,28 @@
    全局上限（但受文件自身帧数与帧延时上限约束）。
 5. **按键**：Visor 用 `ReadKeyStroke` 跳过 intro；本需求相同，且适用于静态图片停留
    阶段。
-6. **VBG**：未纳入本期范围（Q2）。
+6. **VBG**：已纳入（Q2）：移植 `vbg_decoder.c` 与 `tools/vbg_encode.py`，保留 `VISORVBG` 魔数/格式以兼容 Visor 生成的 VBG 文件。
 
-### 4.3 移植与许可注意
+### 4.3 移植与许可合规（已落实）
 
 - Visor-BootManager 采用 **BSD-2-Clause** 许可（Copyright (c) 2026, IO-ZetZor），
-  与本项目 MIT 许可兼容；若直接移植其解码器/工具源码：
-  - 在仓库中保留 BSD-2-Clause 许可文本（建议 `LICENSES/BSD-2-Clause.txt`）并在
-    `NOTICE`/源文件头注明来源、版权与提交；
+  与本项目 MIT 许可兼容；本项目继续以 MIT 发布自有代码，移植文件维持
+  BSD-2-Clause。
+- 已移植文件（`mjpeg_decoder.c`、`mp4_decoder.c`、`gif_decoder.c`、`png_decoder.c`、
+  `vbg_decoder.c`、`anim.c`、`anim.h`、`anim_decode.h`、`tools/vbg_encode.py`）：
+  - 文件头保留原版权声明，并注明来源 URL、上游提交
+    `2b03e996a10ff9e82cd58feb094fa1b1376d3679`、SPDX 标识（BSD-2-Clause）与修改说明；
+  - 仓库保留与上游一致的许可全文 `LICENSES/BSD-2-Clause.txt`；`NOTICE` 汇总第三方
+    文件清单、归属与再分发要求；
   - 不删除原版权声明；不使用作者名义背书。
-- 移植时需剥离 Visor 的 GUI/配置/字体/音频依赖，将内存与日志接口适配到 gnu-efi
-  （`AllocatePool`/`FreePool`、`MW_DBG` 等）；具体适配在实现阶段完成。
-- 若采用 VBG，需同时移植 `tools/vbg_encode.py`（Python + numpy + ffmpeg 生成侧
-  依赖），并确定是否保留 `VISORVBG` 魔数/名称（Q2）。
+- `jpeg_image.c`、`bmp_decoder.c` 为 mw-splash 自行编写的适配代码（MIT）；其中
+  `bmp_decoder.c` 仅参考 Visor 的 BMP 支持范围，代码独立实现。
+- 移植时已剥离 Visor 的 GUI/配置/字体/音频依赖，并将内存与日志接口适配到 gnu-efi
+  （`AllocatePool`/`FreePool`、`MW_DBG` 等）。
+- 二进制分发：随附 `LICENSE`、`NOTICE` 与 `LICENSES/BSD-2-Clause.txt`，以满足
+  BSD-2-Clause 第 2 条对文档/随附材料的要求。
+- VBG 已采用：同时移植了 `tools/vbg_encode.py`（Python + numpy + ffmpeg 生成侧
+  依赖），保留 `VISORVBG` 魔数/格式以兼容 Visor 生成的 VBG 文件（Q2）。
 
 ---
 
@@ -230,7 +239,8 @@
 已落地模块（位于 `src/`，保持 gnu-efi 构建）：
 
 - `splash_media.c` / `splash_media.h`：`\EFI\MW\splash.*` 枚举、内容嗅探、分类/排序、候选循环与播放/停留调度；
-- `decoders/`：PNG、BMP、GIF、JPEG/MJPEG、MP4 容器解码器与 `anim.c` 分派；
+- `decoders/`：PNG、BMP、GIF、JPEG/MJPEG、MP4 容器、VBG 解码器与 `anim.c` 分派；
+- `tools/vbg_encode.py`：VBG 编码工具（从视频生成 `.vbg`，需 Python 3 + numpy + ffmpeg）；
 - `splash_gfx.c` / `splash_gfx.h`：GOP 表面定位、内嵌 logo 绘制、cover 映射与像素格式转换；
 - `splash_input.c` / `splash_input.h`：单调毫秒时钟（x86 TSC / AArch64 CNTVCT）与 `ConIn` 按键轮询。
 
@@ -267,6 +277,7 @@
 | 12 | 主程序不存在 | 沿用现有错误提示/返回码，行为不因媒体改变 |
 | 13 | X64 / IA32 / AArch64 构建 | `make` 三架构均通过；QEMU + 系统 OVMF 冒烟验证（抓屏/时间测量） |
 | 14 | Secure Boot 签名的加载器 | 签名加载器正常运行；媒体读取不影响 Secure Boot 流程 |
+| 15 | `splash.vbg`（v1–v3：关键帧 / flat delta / 瓦片差分 / 运动补偿） | 按帧延时播放一遍 → 链式加载；任意键可跳过；损坏时回退下一候选 |
 
 时间容差建议：静态图片停留 3000ms 允许 ±100ms；视频总时长误差不超过约 1 帧 +
 100ms（不计文件读取/首帧解码时间）。
@@ -276,19 +287,20 @@
 ## 7. 决策记录（2026-12-26：用户确认继续，按建议默认项实施）
 
 > 实现结果：按本表“建议默认”执行；其中 Q2 的静态 JPEG 已纳入（复用 MJPEG 解码器），
-> VBG 与调色板 PNG 未纳入。
+> VBG 已按后续要求纳入（`vbg_decoder.c` + `tools/vbg_encode.py`，保留 `VISORVBG` 兼容），
+> 调色板 PNG 未纳入。
 
 | 编号 | 问题 | 确认结果（按建议默认） | 影响 |
 |---|---|---|---|
 | **Q1** | 无任何可用 `splash.*` 时，内嵌默认 logo 是否也停留 3 秒且可按任意键跳过？ | **保持现状：不延时，立即链式加载** | 默认开机延迟/交互一致性 |
-| **Q2** | 首期支持范围：PNG/BMP + GIF + MP4(MJPEG) 是否足够？是否加入静态 JPEG？是否移植 VBG？ | **PNG/BMP/GIF/MP4(MJPEG) + 静态 JPEG；VBG 暂不纳入** | 代码规模、工具链、兼容性 |
+| **Q2** | 首期支持范围：PNG/BMP + GIF + MP4(MJPEG) 是否足够？是否加入静态 JPEG？是否移植 VBG？ | **PNG/BMP/GIF/MP4(MJPEG)/VBG + 静态 JPEG；调色板 PNG 不纳入** | 代码规模、工具链、兼容性 |
 | **Q3** | GIF 动画归类为“视频（动态媒体）优先于静态图片”，还是归类为“图片”？ | **按视频/动态媒体**（播放一遍） | 多候选优先级 |
 | **Q4** | 全屏缩放方式：cover（等比铺满、居中裁剪）还是 contain（完整显示、留黑边）？ | **cover**（与 Visor 背景一致） | 画面裁剪/黑边效果 |
 | **Q5** | 同时存在多个 `splash.*` 时的同类别选择顺序？ | **按文件名字典序升序逐个尝试**，失败继续下一个 | 确定性 |
 | **Q6** | 播放开始前是否清空 `ConIn` 中已排队的按键？ | **清空**（仅播放开始后按键才跳过） | 误触行为 |
 | **Q7** | 文件/尺寸上限：128 MiB、8192×8192、16M 像素、16384 帧是否接受？ | **接受**（超限回退） | 内存安全与可用性 |
 | **Q8** | 是否接受“无音频、无文字提示、无淡入淡出、只播放一遍”？ | **接受** | 功能边界 |
-| **Q9** | 是否要求 VBG（则需同时移植编码工具，并决定是否保留 `VISORVBG` 魔数/名称）？ | 与 Q2 一致：**暂不纳入** | 工具链/许可/品牌 |
+| **Q9** | 是否要求 VBG（则需同时移植编码工具，并决定是否保留 `VISORVBG` 魔数/名称）？ | **已纳入**：移植 `vbg_decoder.c` 与 `tools/vbg_encode.py`，保留 `VISORVBG` 兼容 | 工具链/许可/品牌 |
 | **Q10** | 是否只匹配 `splash.<非空后缀>`？无扩展名的 `splash` 是否也匹配？ | **只匹配 `splash.*`**（`splash.` 后至少 1 个字符） | 文件命名规则 |
 | **Q11** | 是否需要播放期间预加载主程序（隐藏 LoadImage 耗时）？ | **本期不做**，媒体结束后再链式加载 | 实现复杂度与总启动时间 |
 | **Q12** | 是否需要校验 `splash.*`（签名/哈希）？ | **不校验**（只做解析安全边界） | 安全性与使用便利 |
@@ -300,9 +312,10 @@
 ## 8. 参考文件清单（Visor-BootManager，实现阶段参考）
 
 > 实现状态：已移植 `mjpeg_decoder.c`、`mp4_decoder.c`、`gif_decoder.c`、`png_decoder.c`、
-> `anim.c`、`anim.h`、`anim_decode.h` 到 `src/decoders/`（保留 BSD-2-Clause 归属与
-> `LICENSES/BSD-2-Clause.txt`）；新增 `jpeg_image.c`（静态 JPEG 适配）与
-> `bmp_decoder.c`（BMP 适配）。VBG 相关文件（`vbg_decoder.c`、`vbg_encode.py`）未移植。
+> `vbg_decoder.c`、`anim.c`、`anim.h`、`anim_decode.h` 到 `src/decoders/`，并移植
+> `tools/vbg_encode.py`；所有移植文件均保留原版权声明、SPDX 标识、来源 URL、上游提交
+> 与修改说明，许可全文见 `LICENSES/BSD-2-Clause.txt`，归属汇总见 `NOTICE`。
+> 新增 `jpeg_image.c`（静态 JPEG 适配）与 `bmp_decoder.c`（BMP 适配，独立实现）。
 
 | 文件 | 用途 |
 |---|---|
@@ -310,13 +323,13 @@
 | `src/decoders/mp4_decoder.c` | MP4 容器解析（`stbl` 采样表、MJPEG 轨道） |
 | `src/decoders/gif_decoder.c` | GIF 动画解码 |
 | `src/decoders/png_decoder.c` | PNG 解码及 DEFLATE 解压（VBG 亦复用） |
-| `src/decoders/vbg_decoder.c` | VBG 解码（可选） |
+| `src/decoders/vbg_decoder.c` | VBG 解码（v1–v3，复用 PNG 的 DEFLATE 解压） |
 | `src/decoders/anim.c` | 动画解码分派 |
 | `src/include/anim.h`、`src/include/anim_decode.h` | 动画/解码内部结构 |
 | `src/gui/gui_image.c` | 内容嗅探与 BMP 解码参考 |
 | `src/gui/gui_intro.c` | 播放循环、按键轮询、计时/缩放参考 |
-| `tools/vbg_encode.py` | VBG 编码工具（可选） |
-| `LICENSE` | BSD-2-Clause 许可文本 |
+| `tools/vbg_encode.py` | VBG 编码工具 |
+| `LICENSE` | 上游 BSD-2-Clause 许可文本（本项目副本：`LICENSES/BSD-2-Clause.txt`） |
 
 ---
 
@@ -326,3 +339,5 @@
 |---|---|
 | 2026-12-26 | 初稿：基于 Visor-BootManager 调研整理需求、格式边界、待确认项与验收标准（未开始编码） |
 | 2026-12-26 | 按建议默认项完成实现：新增 `src/splash_media.c`、`splash_gfx.c`、`splash_input.c`、`src/decoders/`；通过三架构构建与 QEMU 全场景验证（图片/GIF/MP4、优先级、降级、按键跳过、cover 缩放、3 秒停留） |
+| 2026-12-26 | 继续移植 Visor 同等媒体能力：新增 `src/decoders/vbg_decoder.c`（VBG v1–v3：关键帧/flat delta/瓦片差分/运动补偿）与 `tools/vbg_encode.py`，识别 `VISORVBG` 并纳入视频优先级；QEMU 验证 v1/v3、含/不含运动补偿、按键跳过、优先级与损坏回退 |
+| 2026-12-26 | 移植许可复核：统一 VBG 相关文档/注释表述，补充源文件归属、`NOTICE`/`LICENSES` 引用与源代码/二进制再分发随附要求 |

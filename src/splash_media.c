@@ -6,10 +6,10 @@
 //   * 搜索加载器所在卷 \EFI\MW\ 目录的直接子文件，文件名匹配 splash.*（大小写
 //     不敏感，点号后至少 1 个字符）；
 //   * 完全按内容识别格式（扩展名不参与判断）；
-//   * 视频/动态媒体（MP4/MJPEG、GIF）优先，其次静态图片（PNG/BMP/JPEG），最后
-//     内嵌默认 logo（由调用方处理）；
+//   * 视频/动态媒体（MP4/MJPEG、GIF、VBG）优先，其次静态图片（PNG/BMP/JPEG），
+//     最后内嵌默认 logo（由调用方处理）；
 //   * 同类别多候选按文件名字典序升序逐个尝试，失败继续下一个/降级；
-//   * 视频/GIF 只播放一遍；静态图片首帧显示起停留 3 秒；期间任意键立即结束。
+//   * 视频/GIF/VBG 只播放一遍；静态图片首帧显示起停留 3 秒；期间任意键立即结束。
 // =============================================================================
 
 #include "splash_common.h"
@@ -38,6 +38,7 @@ typedef enum {
   SplashFmtJpeg,
   SplashFmtGif,
   SplashFmtMp4,
+  SplashFmtVbg,
 } SPLASH_FMT;
 
 typedef struct {
@@ -494,6 +495,12 @@ SplashSniffFormat (
   {
     return SplashFmtMp4;
   }
+  if ((Size >= 8) && (Data[0] == 'V') && (Data[1] == 'I') &&
+      (Data[2] == 'S') && (Data[3] == 'O') && (Data[4] == 'R') &&
+      (Data[5] == 'V') && (Data[6] == 'B') && (Data[7] == 'G'))
+  {
+    return SplashFmtVbg;
+  }
   return SplashFmtUnknown;
 }
 
@@ -506,6 +513,7 @@ SplashFormatKind (
   switch (Format) {
     case SplashFmtMp4:
     case SplashFmtGif:
+    case SplashFmtVbg:
       return SplashKindVideo;
     case SplashFmtPng:
     case SplashFmtBmp:
@@ -678,7 +686,7 @@ SplashHoldImage (
 }
 
 /**
-  视频/GIF：播放一遍（任意键提前结束）。首帧已绘制在屏幕上。
+  视频/GIF/VBG：播放一遍（任意键提前结束）。首帧已绘制在屏幕上。
 **/
 STATIC
 VOID
@@ -845,7 +853,7 @@ SplashTryCandidate (
   }
 
   //
-  // 视频/动态媒体：GIF 与 MP4(MJPEG)。解码器接管 Data 的所有权。
+  // 视频/动态媒体：GIF、MP4(MJPEG) 与 VBG。解码器接管 Data 的所有权。
   //
   Anim = NULL;
   switch (Candidate->Format) {
@@ -854,6 +862,9 @@ SplashTryCandidate (
       break;
     case SplashFmtMp4:
       Anim = mp4_load (Data, Size, Surface->Width, Surface->Height);
+      break;
+    case SplashFmtVbg:
+      Anim = vbg_load (Data, Size);
       break;
     default:
       FreePool (Data);

@@ -13,7 +13,7 @@
 /**
   查找并播放/显示 \EFI\MW\splash.* 媒体。
 
-  优先级：视频/动态媒体（MP4/MJPEG、GIF）> 静态图片（PNG/BMP/JPEG）> 返回 FALSE
+  优先级：视频/动态媒体（MP4/MJPEG、GIF、VBG）> 静态图片（PNG/BMP/JPEG）> 返回 FALSE
   交给调用方使用内嵌默认 logo。
 
   @param[in]  ImageHandle  本加载器镜像句柄（用于读取 LoadedImage->DeviceHandle）。

@@ -13,8 +13,8 @@
        `\EFI\MW\MW.<arch>.efi`（不存在时回退 `MW.efi`）。
 
   媒体支持范围与行为见 docs/SPLASH_MEDIA_REQUIREMENTS.md；解码器源码位于
-  src/decoders/（其中 MJPEG/MP4/GIF/PNG 解码器来自 Visor-BootManager，
-  BSD-2-Clause，详见 NOTICE 与 LICENSES/BSD-2-Clause.txt）。
+  src/decoders/（其中 MJPEG/MP4/GIF/PNG/VBG 解码器及动画分派来自
+  Visor-BootManager，BSD-2-Clause，详见 NOTICE 与 LICENSES/BSD-2-Clause.txt）。
 
   为什么需要它：主程序体积较大，若直接作为 UEFI 默认引导文件，固件“校验 →
   加载 → 重定位 → 初始化”链路长、耗时大，部分固件上表现为长时间黑屏甚至疑似
