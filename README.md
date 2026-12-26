@@ -38,6 +38,9 @@
 | `assets/mw-logo.png` | 内嵌 logo 源图（换图后运行 `make logo`） |
 | `tools/gen_splash_logo.py` | 内嵌 logo 生成器（需 Python 3 + Pillow，仅生成期使用） |
 | `tools/vbg_encode.py` | VBG 背景编码工具（来自 Visor-BootManager；需 Python 3 + numpy + ffmpeg，仅生成期使用） |
+| `test/media/` | 各支持格式/解码变体的测试媒体样例（`splash.*`，说明见 `test/README.md`） |
+| `test/gen_test_media.py` | 测试媒体生成脚本（重新生成 `test/media/`） |
+| `test/README.md` | 测试媒体清单、预期颜色/时长与部署方法 |
 | `third_party/gnu-efi/` | 内置的 gnu-efi 源码（含许可，见其 `LICENSE` 与 `third_party/README.md`） |
 | `NOTICE` | 第三方代码归属、品牌声明与再分发要求 |
 | `LICENSES/BSD-2-Clause.txt` | 移植自 Visor-BootManager 的解码器与工具文件许可文本（BSD-2-Clause 全文） |
@@ -126,6 +129,11 @@ python3 tools/vbg_encode.py input.mp4 splash.vbg --fps 10 --scale 640x360
 python3 tools/vbg_encode.py input.mp4 splash.vbg --fps 10 --scale 640x360 --mv-range 0
 ```
 
+仓库内提供所有支持格式的最小合成测试媒体，位于 `test/media/`（每个子目录一个
+`splash.*` 样例，覆盖 PNG/PNG-Alpha/BMP24/BMP32/JPEG/JPEG-Gray/GIF/MP4/VBG v1–v3）；
+预期颜色、耗时与部署方法见 [`test/README.md`](test/README.md)，可用
+`python3 test/gen_test_media.py` 重新生成。
+
 ### 内置 logo（无可用媒体时的默认画面）
 1. 替换 `assets/mw-logo.png`（建议使用黑白 logo；生成器会从四周 flood fill 去除外侧
    白底，再二值化并缩放到 512×512，最后 1bpp 打包 + PackBits RLE）；
@@ -173,7 +181,8 @@ make EXTRA_CFLAGS=-DMW_SPLASH_DEBUG
   - 无媒体：内嵌 logo 居中显示并快速链式加载 `\EFI\MW\MW.x64.efi`；
   - PNG（含透明/灰度）/ BMP（24/32bpp）/ JPEG：全屏 cover 显示，停留约 3 秒后加载；
   - GIF（3 帧 900ms）与 MJPEG MP4（2 秒）：按帧播放一遍后加载；
-  - VBG（v3 含运动补偿/无运动补偿、v1 flat delta）：按帧播放后加载，按键可跳过；
+  - VBG（v3 含运动补偿/无运动补偿、v2、v1 flat delta）：按帧播放后加载，按键可跳过；
+  - 仓库自带 `test/media/` 全部样例（PNG/PNG-Alpha/BMP24/BMP32/JPEG/JPEG-Gray/GIF/MP4/VBG v1–v3）均通过 QEMU 播放与像素校验；
   - 视频与图片共存时视频优先；H.264/损坏候选回退到图片/内嵌 logo；
   - 内容与扩展名不一致（如 `splash.png` 为 MP4）按内容处理；
   - 播放/停留期间按任意键立即跳过；播放开始前已排队按键被清空；

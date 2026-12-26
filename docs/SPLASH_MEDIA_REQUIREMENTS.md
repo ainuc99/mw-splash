@@ -282,6 +282,9 @@
 时间容差建议：静态图片停留 3000ms 允许 ±100ms；视频总时长误差不超过约 1 帧 +
 100ms（不计文件读取/首帧解码时间）。
 
+> 测试媒体样例：仓库 `test/media/` 提供各格式/解码变体的 12 个合成样例（`splash.*`），
+> 清单、预期颜色/时长与部署方法见 `test/README.md`；全部样例已在 QEMU 中验证通过。
+
 ---
 
 ## 7. 决策记录（2026-12-26：用户确认继续，按建议默认项实施）
@@ -341,3 +344,4 @@
 | 2026-12-26 | 按建议默认项完成实现：新增 `src/splash_media.c`、`splash_gfx.c`、`splash_input.c`、`src/decoders/`；通过三架构构建与 QEMU 全场景验证（图片/GIF/MP4、优先级、降级、按键跳过、cover 缩放、3 秒停留） |
 | 2026-12-26 | 继续移植 Visor 同等媒体能力：新增 `src/decoders/vbg_decoder.c`（VBG v1–v3：关键帧/flat delta/瓦片差分/运动补偿）与 `tools/vbg_encode.py`，识别 `VISORVBG` 并纳入视频优先级；QEMU 验证 v1/v3、含/不含运动补偿、按键跳过、优先级与损坏回退 |
 | 2026-12-26 | 移植许可复核：统一 VBG 相关文档/注释表述，补充源文件归属、`NOTICE`/`LICENSES` 引用与源代码/二进制再分发随附要求 |
+| 2026-12-26 | 新增 `test/media/` 合成测试媒体（PNG/PNG-Alpha/BMP24/BMP32/JPEG/JPEG-Gray/GIF/MP4/VBG v1–v3）与 `test/gen_test_media.py`，附 `test/README.md` 说明；全部样例经 QEMU 验证 |
