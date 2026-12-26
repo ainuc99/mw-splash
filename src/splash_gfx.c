@@ -2,13 +2,16 @@
 // =============================================================================
 // splash_gfx.c —— GOP 帧缓存表面定位、内嵌 logo 绘制与全屏媒体绘制
 // =============================================================================
-// 内嵌 1bpp logo 的绘制逻辑沿用原 mw-splash；新增的 SplashBlit* 用于把解码
-// 得到的 32 位 RGB(A) 画布按 cover 方式（等比铺满、居中裁剪）写入 GOP 帧缓存，
-// 支持 BGRA / RGBA / BitMask 三种可直写像素格式。
+// 内嵌 1bpp logo 的绘制逻辑沿用原 mw-splash；SplashBlit* 按 Visor 风格的
+// 优化输出绘制：先在可缓存内存的 32 位 ARGB 回缓冲中 cover 渲染，再以
+// CopyMem（BGRA）/位运算 swap（RGBA）/gop->Blt（其他或慢速路径）呈现，
+// 并对不透明媒体与 BitMask 格式走快路径。
 // =============================================================================
 
 #include "splash_common.h"
 #include "splash_gfx.h"
+#include "splash_input.h"
+#include "splash_wc.h"
 #include "SplashLogo.h"
 
 /**
@@ -64,27 +67,31 @@ GrayToPixel (
 }
 
 /**
-  把 8 位颜色通道值按位掩码缩放并移位（SplashBlitDraw 的 BitMask 路径用）。
+  为 PixelBitMask 的一个颜色通道预计算 256 项查找表（每个 Blit 只算一次）。
 **/
 STATIC
-UINT32
-MaskedChannel (
-  IN UINT32  Mask,
-  IN UINT8   Value
+VOID
+BuildMaskLut (
+  OUT UINT32  *Lut,
+  IN  UINT32   Mask
   )
 {
   UINTN   Shift;
   UINT32  ChannelMask;
+  UINTN   Value;
   UINT64  Scaled;
 
   if (Mask == 0) {
-    return 0;
+    ZeroMem (Lut, 256 * sizeof (UINT32));
+    return;
   }
 
   Shift       = LowestSetBit (Mask);
   ChannelMask = Mask >> Shift;
-  Scaled      = ((UINT64)Value * ChannelMask + 127) / 255;
-  return (UINT32)((Scaled << Shift) & (UINT64)Mask);
+  for (Value = 0; Value < 256; Value++) {
+    Scaled = ((UINT64)Value * ChannelMask + 127) / 255;
+    Lut[Value] = (UINT32)((Scaled << Shift) & (UINT64)Mask);
+  }
 }
 
 /**
@@ -155,7 +162,29 @@ UseGopHandle (
   Surface->Height      = (UINTN)Info->VerticalResolution;
   Surface->Format      = Info->PixelFormat;
   Surface->Mask        = Info->PixelInformation;
+  Surface->Gop         = Gop;
+  Surface->FbChecked   = FALSE;
+  Surface->FbFast      = FALSE;
   return TRUE;
+}
+
+/**
+  对选定的 GOP 帧缓存尝试设置 WC，并记录调试日志。
+**/
+STATIC
+VOID
+SplashFbConfigure (
+  IN OUT MW_SPLASH_SURFACE  *Surface
+  )
+{
+  CONST CHAR16  *Method;
+
+  Method = SplashFbMakeWc (
+             (UINT64)Surface->Gop->Mode->FrameBufferBase,
+             (UINT64)Surface->Gop->Mode->FrameBufferSize
+             );
+  MW_DBG (u"mw-splash: fb WC method=%s\n", Method);
+  (VOID)Method;
 }
 
 /**
@@ -177,6 +206,7 @@ SplashFindSurface (
   ZeroMem (Surface, sizeof (*Surface));
 
   if (UseGopHandle (gST->ConsoleOutHandle, Surface)) {
+    SplashFbConfigure (Surface);
     return TRUE;
   }
 
@@ -210,6 +240,9 @@ SplashFindSurface (
   }
 
   FreePool (Handles);
+  if (Found) {
+    SplashFbConfigure (Surface);
+  }
   return Found;
 }
 
@@ -256,9 +289,10 @@ SplashDrawEmbeddedLogo (
   // 1) 全屏铺黑（logo 底色即黑，与 splash 背景一致）
   //
   for (Y = 0; Y < Surface->Height; Y++) {
-    for (X = 0; X < Surface->Width; X++) {
-      Surface->FrameBuffer[Y * Surface->Stride + X] = 0;
-    }
+    ZeroMem (
+      Surface->FrameBuffer + Y * Surface->Stride,
+      Surface->Width * sizeof (UINT32)
+      );
   }
 
   OriginX = (Surface->Width  > LogoSize) ? (Surface->Width  - LogoSize) / 2 : 0;
@@ -348,6 +382,24 @@ SplashBlitPrepare (
     return FALSE;
   }
 
+  if (Surface->Width > ((UINTN)-1) / sizeof (UINT32) / Surface->Height) {
+    SplashBlitFree (Blit);
+    return FALSE;
+  }
+  Blit->BackBuffer = AllocatePool (
+                       Surface->Width * Surface->Height * sizeof (UINT32)
+                       );
+  if (Blit->BackBuffer == NULL) {
+    SplashBlitFree (Blit);
+    return FALSE;
+  }
+
+  if (Surface->Format == PixelBitMask) {
+    BuildMaskLut (Blit->MaskRedLut, Surface->Mask.RedMask);
+    BuildMaskLut (Blit->MaskGreenLut, Surface->Mask.GreenMask);
+    BuildMaskLut (Blit->MaskBlueLut, Surface->Mask.BlueMask);
+  }
+
   DstW = Surface->Width;
   DstH = Surface->Height;
   if ((UINT64)DstH * SrcWidth >= (UINT64)DstW * SrcHeight) {
@@ -402,83 +454,264 @@ SplashBlitFree (
   if (Blit->YMap != NULL) {
     FreePool (Blit->YMap);
   }
+  if (Blit->BackBuffer != NULL) {
+    FreePool (Blit->BackBuffer);
+  }
   ZeroMem (Blit, sizeof (*Blit));
 }
 
 /**
-  把一帧 0xAARRGGBB 画布按 cover 映射写入 GOP 帧缓存。
+  把回缓冲直接拷贝到线性 BGRA 帧缓存（连续时整屏一次 CopyMem）。
+**/
+STATIC
+VOID
+SplashPresentBgra (
+  IN MW_SPLASH_SURFACE  *Surface,
+  IN MW_SPLASH_BLIT     *Blit
+  )
+{
+  UINTN  Y;
 
-  透明/半透明像素与黑底合成；对 BGRA / RGBA 两种 8:8:8:8 格式走快速位运算路径，
-  BitMask 格式按通道掩码换算。PixelBltOnly 等无直写格式直接返回。
+  if (Surface->Stride == Surface->Width) {
+    CopyMem (
+      Surface->FrameBuffer,
+      Blit->BackBuffer,
+      Surface->Width * Surface->Height * sizeof (UINT32)
+      );
+    return;
+  }
+
+  for (Y = 0; Y < Surface->Height; Y++) {
+    CopyMem (
+      Surface->FrameBuffer + Y * Surface->Stride,
+      Blit->BackBuffer + Y * Blit->Width,
+      Surface->Width * sizeof (UINT32)
+      );
+  }
+}
+
+/**
+  把回缓冲的 ARGB 写成线性 RGBA 帧缓存（R/B 交换）。
+**/
+STATIC
+VOID
+SplashPresentRgba (
+  IN MW_SPLASH_SURFACE  *Surface,
+  IN MW_SPLASH_BLIT     *Blit
+  )
+{
+  UINTN   X;
+  UINTN   Y;
+  UINT32  *Dst;
+  CONST UINT32  *Srow;
+  UINT32  p;
+
+  for (Y = 0; Y < Surface->Height; Y++) {
+    Srow = Blit->BackBuffer + Y * Blit->Width;
+    Dst  = Surface->FrameBuffer + Y * Surface->Stride;
+    for (X = 0; X < Surface->Width; X++) {
+      p     = Srow[X];
+      Dst[X] = (p & 0xFF00FF00u) | ((p >> 16) & 0xFFu) |
+               ((p & 0xFFu) << 16);
+    }
+  }
+}
+
+/**
+  用预计算通道查找表把回缓冲写成 PixelBitMask 帧缓存（gop->Blt 失败的回退）。
+**/
+STATIC
+VOID
+SplashPresentMask (
+  IN MW_SPLASH_SURFACE  *Surface,
+  IN MW_SPLASH_BLIT     *Blit
+  )
+{
+  UINTN   X;
+  UINTN   Y;
+  UINT32  *Dst;
+  CONST UINT32  *Srow;
+  UINT32  p;
+
+  for (Y = 0; Y < Surface->Height; Y++) {
+    Srow = Blit->BackBuffer + Y * Blit->Width;
+    Dst  = Surface->FrameBuffer + Y * Surface->Stride;
+    for (X = 0; X < Surface->Width; X++) {
+      p     = Srow[X];
+      Dst[X] = Blit->MaskRedLut[(p >> 16) & 0xFF]
+               | Blit->MaskGreenLut[(p >> 8) & 0xFF]
+               | Blit->MaskBlueLut[p & 0xFF];
+    }
+  }
+}
+
+/**
+  回退到 GOP Blt 把回缓冲呈现到帧缓存（固件按实际像素格式转换）。
+**/
+STATIC
+BOOLEAN
+SplashGopBlt (
+  IN MW_SPLASH_SURFACE  *Surface,
+  IN MW_SPLASH_BLIT     *Blit
+  )
+{
+  EFI_STATUS  Status;
+
+  if ((Surface->Gop == NULL) || (Surface->Gop->Blt == NULL)) {
+    return FALSE;
+  }
+
+  Status = uefi_call_wrapper (
+             Surface->Gop->Blt,
+             10,
+             Surface->Gop,
+             (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)Blit->BackBuffer,
+             EfiBltBufferToVideo,
+             0,
+             0,
+             0,
+             0,
+             Surface->Width,
+             Surface->Height,
+             0
+             );
+  return !EFI_ERROR (Status);
+}
+
+/**
+  呈现回缓冲。
+
+  首次呈现时实测两条 Visor-BootManager 风格的输出路径：
+  - 直接写：BGRA 走 CopyMem、RGBA 走位运算 swap（回缓冲在可缓存内存，
+    帧缓存设置 WC 后应足够快）；
+  - gop->Blt：交给固件按实际像素格式转换/写入。
+  后续每帧固定走实测更快的一条；Blt 失败时始终回退直接写。
+  PixelBitMask 始终优先 gop->Blt，失败才用预计算通道表直接写。
+**/
+STATIC
+VOID
+SplashBlitPresent (
+  IN MW_SPLASH_SURFACE  *Surface,
+  IN MW_SPLASH_BLIT     *Blit
+  )
+{
+  BOOLEAN  IsBgra;
+  BOOLEAN  IsRgba;
+  BOOLEAN  BltOk;
+  UINT64   Start;
+  UINT64   DtDirect;
+  UINT64   DtBlt;
+
+  IsBgra = (Surface->Format == PixelBlueGreenRedReserved8BitPerColor);
+  IsRgba = (Surface->Format == PixelRedGreenBlueReserved8BitPerColor);
+
+  if (IsBgra || IsRgba) {
+    if (!Surface->FbChecked) {
+      Start = SplashNowUs ();
+      if (IsBgra) {
+        SplashPresentBgra (Surface, Blit);
+      } else {
+        SplashPresentRgba (Surface, Blit);
+      }
+      DtDirect = SplashNowUs () - Start;
+
+      BltOk = FALSE;
+      DtBlt = 0;
+      if (Surface->Gop != NULL) {
+        Start = SplashNowUs ();
+        BltOk = SplashGopBlt (Surface, Blit);
+        DtBlt = SplashNowUs () - Start;
+      }
+
+      Surface->FbChecked = TRUE;
+      Surface->FbFast    = !(BltOk && (DtBlt < DtDirect));
+      MW_DBG (
+        u"mw-splash: fb present direct=%d us blt=%d us%s -> %s\n",
+        (int)DtDirect,
+        (int)DtBlt,
+        BltOk ? u"" : u" (failed)",
+        Surface->FbFast ? u"DIRECT(fast)" : u"Blt(fallback)"
+        );
+      return;
+    }
+
+    if (Surface->FbFast) {
+      if (IsBgra) {
+        SplashPresentBgra (Surface, Blit);
+      } else {
+        SplashPresentRgba (Surface, Blit);
+      }
+      return;
+    }
+
+    if (SplashGopBlt (Surface, Blit)) {
+      return;
+    }
+    if (IsBgra) {
+      SplashPresentBgra (Surface, Blit);
+    } else {
+      SplashPresentRgba (Surface, Blit);
+    }
+    return;
+  }
+
+  if (Surface->Format == PixelBitMask) {
+    if (SplashGopBlt (Surface, Blit)) {
+      return;
+    }
+    SplashPresentMask (Surface, Blit);
+  }
+}
+
+/**
+  把一帧 0xAARRGGBB 画布按 cover 映射渲染到回缓冲，再呈现到 GOP 帧缓存。
+
+  Opaque 为 TRUE 时跳过逐像素 alpha 判断（MP4/VBG/BMP/JPEG 等已知不透明来源）；
+  其余先与黑底合成 alpha 再写入回缓冲。
 **/
 VOID
 SplashBlitDraw (
   IN MW_SPLASH_SURFACE  *Surface,
   IN MW_SPLASH_BLIT     *Blit,
-  IN CONST UINT32       *Pixels
+  IN CONST UINT32       *Pixels,
+  IN BOOLEAN             Opaque
   )
 {
-  UINTN   x;
-  UINTN   y;
-  UINT32  *Dst;
-  UINT32  p;
+  UINTN         X;
+  UINTN         Y;
+  UINT32        *Drow;
+  CONST UINT32  *Srow;
+  UINT32        p;
 
   if ((Surface == NULL) || (Blit == NULL) || (Pixels == NULL) ||
       (Surface->FrameBuffer == NULL) ||
-      (Blit->XMap == NULL) || (Blit->YMap == NULL))
+      (Blit->XMap == NULL) || (Blit->YMap == NULL) ||
+      (Blit->BackBuffer == NULL))
   {
     return;
   }
 
-  switch (Surface->Format) {
-    case PixelBlueGreenRedReserved8BitPerColor:
-      for (y = 0; y < Surface->Height; y++) {
-        CONST UINT32  *Srow = Pixels + Blit->YMap[y];
-        Dst = Surface->FrameBuffer + y * Surface->Stride;
-        for (x = 0; x < Surface->Width; x++) {
-          p = Srow[Blit->XMap[x]];
-          if ((p >> 24) != 0xFF) {
-            p = FlattenOverBlack (p);
-          }
-          Dst[x] = p | 0xFF000000u;
-        }
+  if (Opaque) {
+    for (Y = 0; Y < Blit->Height; Y++) {
+      Srow = Pixels + Blit->YMap[Y];
+      Drow = Blit->BackBuffer + Y * Blit->Width;
+      for (X = 0; X < Blit->Width; X++) {
+        Drow[X] = Srow[Blit->XMap[X]] | 0xFF000000u;
       }
-      break;
-
-    case PixelRedGreenBlueReserved8BitPerColor:
-      for (y = 0; y < Surface->Height; y++) {
-        CONST UINT32  *Srow = Pixels + Blit->YMap[y];
-        Dst = Surface->FrameBuffer + y * Surface->Stride;
-        for (x = 0; x < Surface->Width; x++) {
-          p = Srow[Blit->XMap[x]];
-          if ((p >> 24) != 0xFF) {
-            p = FlattenOverBlack (p);
-          }
-          Dst[x] = 0xFF000000u |
-                   ((p & 0xFFu) << 16) |
-                   (p & 0xFF00u) |
-                   ((p >> 16) & 0xFFu);
+    }
+  } else {
+    for (Y = 0; Y < Blit->Height; Y++) {
+      Srow = Pixels + Blit->YMap[Y];
+      Drow = Blit->BackBuffer + Y * Blit->Width;
+      for (X = 0; X < Blit->Width; X++) {
+        p = Srow[Blit->XMap[X]];
+        if ((p >> 24) != 0xFF) {
+          p = FlattenOverBlack (p);
         }
+        Drow[X] = p | 0xFF000000u;
       }
-      break;
-
-    case PixelBitMask:
-      for (y = 0; y < Surface->Height; y++) {
-        CONST UINT32  *Srow = Pixels + Blit->YMap[y];
-        Dst = Surface->FrameBuffer + y * Surface->Stride;
-        for (x = 0; x < Surface->Width; x++) {
-          p = Srow[Blit->XMap[x]];
-          if ((p >> 24) != 0xFF) {
-            p = FlattenOverBlack (p);
-          }
-          Dst[x] = MaskedChannel (Surface->Mask.RedMask, (UINT8)((p >> 16) & 0xFF))
-                   | MaskedChannel (Surface->Mask.GreenMask, (UINT8)((p >> 8) & 0xFF))
-                   | MaskedChannel (Surface->Mask.BlueMask, (UINT8)(p & 0xFF));
-        }
-      }
-      break;
-
-    default:
-      break;
+    }
   }
+
+  SplashBlitPresent (Surface, Blit);
 }

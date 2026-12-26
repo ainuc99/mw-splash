@@ -47,6 +47,7 @@ APP_SRCS      := \
   src/splash_gfx.c \
   src/splash_input.c \
   src/splash_media.c \
+  src/splash_wc.c \
   src/decoders/anim.c \
   src/decoders/bmp_decoder.c \
   src/decoders/gif_decoder.c \

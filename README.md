@@ -20,6 +20,7 @@
 - 媒体损坏/不支持/超限时逐级降级回退，不阻塞主程序启动；
 - 内嵌 1bpp PackBits RLE logo 兜底（运行期行程解码并按位直写，不分配缩放缓冲）；
 - 支持 BGRA / RGBA / BitMask 三种 GOP 像素格式；媒体按 cover（等比铺满、居中裁剪）全屏显示；
+- 采用 Visor 风格输出优化：可缓存 32 位 ARGB 回缓冲渲染、帧缓存 WC（CPU Arch；x86_64 额外尝试 MTRR/PAT）、BGRA `CopyMem` / RGBA 位运算 swap / GOP `Blt` 自动择优呈现、不透明媒体快路径与 BitMask 预计算查找表；
 - 链式加载 `\EFI\MW\MW.<arch>.efi`，不存在时回退 `\EFI\MW\MW.efi`；
 - 支持 X64 / IA32 / AArch64 三种架构；
 - 无 EDK2 依赖、无外部网络依赖（gnu-efi 已内置）。
@@ -30,8 +31,9 @@
 |---|---|
 | `src/mw-splash.c` | 入口与主程序链式加载（路径回退、错误处理） |
 | `src/splash_media.c` | `\EFI\MW\splash.*` 发现、内容嗅探、候选排序与播放/停留调度 |
-| `src/splash_gfx.c` | GOP 表面定位、内嵌 logo 绘制、cover 缩放与像素格式转换 |
-| `src/splash_input.c` | 单调毫秒时钟、任意键跳过检测 |
+| `src/splash_gfx.c` | GOP 表面定位、内嵌 logo 绘制、cover 渲染、回缓冲与呈现（CopyMem / swap / GOP Blt） |
+| `src/splash_wc.c` | 帧缓存写合并（WC）设置：CPU Arch Protocol；x86_64 另尝试 MTRR/PAT |
+| `src/splash_input.c` | 单调微秒/毫秒时钟、任意键跳过检测 |
 | `src/decoders/` | 解码器：PNG/BMP/JPEG、GIF、MJPEG/MP4、VBG（含 Visor 移植文件，见许可） |
 | `src/SplashLogo.h` | 内嵌 logo 数据（**生成物**，由 `make logo` 生成，勿手改） |
 | `src/MwVersion.h` | mw-splash 版本号（独立维护） |
@@ -167,8 +169,8 @@ make EXTRA_CFLAGS=-DMW_SPLASH_DEBUG
 
 ## 与 Multiware 原引导加载器的关系
 
-- 行为与原引导加载器一致：同样的 splash 绘制（内嵌 RLE logo、直写 GOP 帧缓存）与
-  同样的链式加载路径回退逻辑；
+- 行为与原引导加载器一致：同样的 splash 绘制（内嵌 RLE logo）与同样的链式加载
+  路径回退逻辑；媒体输出另采用 Visor 风格的回缓冲 + WC/`CopyMem`/GOP `Blt` 优化；
 - 构建方式独立：改用 gnu-efi（C11 `u"..."` 字符串、`uefi_call_wrapper` 调用 UEFI
   服务），不再依赖 EDK2 的 `UefiLib` / `BaseLib` / `DevicePathLib` 等库；
 - 版本号由 mw-splash 独立维护（`src/MwVersion.h`）。
@@ -183,6 +185,7 @@ make EXTRA_CFLAGS=-DMW_SPLASH_DEBUG
   - GIF（3 帧 900ms）与 MJPEG MP4（2 秒）：按帧播放一遍后加载；
   - VBG（v3 含运动补偿/无运动补偿、v2、v1 flat delta）：按帧播放后加载，按键可跳过；
   - 仓库自带 `test/media/` 全部样例（PNG/PNG-Alpha/BMP24/BMP32/JPEG/JPEG-Gray/GIF/MP4/VBG v1–v3）均通过 QEMU 播放与像素校验；
+  - 输出优化：QEMU/OVMF 下 WC 方法为 `pat+mtrr`，回缓冲 + 呈现自动择优（QEMU TCG 选 GOP `Blt`，每帧 blit 约 9–12 ms）；不透明媒体走无 alpha 快路径，BitMask 使用预计算查找表；
   - 视频与图片共存时视频优先；H.264/损坏候选回退到图片/内嵌 logo；
   - 内容与扩展名不一致（如 `splash.png` 为 MP4）按内容处理；
   - 播放/停留期间按任意键立即跳过；播放开始前已排队按键被清空；
@@ -190,11 +193,11 @@ make EXTRA_CFLAGS=-DMW_SPLASH_DEBUG
 
 ## 许可
 
-项目代码采用 MIT 许可，见 `LICENSE`。移植自 Visor-BootManager 的解码器与工具文件
-（`src/decoders/mjpeg_decoder.c`、`mp4_decoder.c`、`gif_decoder.c`、`png_decoder.c`、
-`vbg_decoder.c`、`anim.c`、`anim.h`、`anim_decode.h`、`tools/vbg_encode.py`）保留
-原版权声明并继续采用 BSD-2-Clause，版权与许可文本见 `NOTICE` 与
-`LICENSES/BSD-2-Clause.txt`。
+项目代码采用 MIT 许可，见 `LICENSE`。移植自 Visor-BootManager 的解码器、工具与
+帧缓存辅助文件（`src/decoders/mjpeg_decoder.c`、`mp4_decoder.c`、`gif_decoder.c`、
+`png_decoder.c`、`vbg_decoder.c`、`anim.c`、`anim.h`、`anim_decode.h`、
+`src/splash_wc.c`、`tools/vbg_encode.py`）保留原版权声明并继续采用 BSD-2-Clause，
+版权与许可文本见 `NOTICE` 与 `LICENSES/BSD-2-Clause.txt`。
 `third_party/gnu-efi/` 内的 gnu-efi 源码保留其原有
 许可（详见 `third_party/gnu-efi/LICENSE` 与 `third_party/gnu-efi/licenses/`）。
 品牌名称与 logo 素材的使用说明见 `NOTICE`。

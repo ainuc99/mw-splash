@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // =============================================================================
-// splash_input.c —— 单调毫秒时钟与 ConIn 按键检测
+// splash_input.c —— 单调时钟与 ConIn 按键检测
 // =============================================================================
 // 时钟：x86_64/ia32 使用 TSC 并用 BS->Stall 校准；aarch64 使用 CNTVCT/CNTFRQ。
 // 按键：轮询 ST->ConIn->ReadKeyStroke()，任意键即返回 TRUE。
@@ -60,14 +60,22 @@ SplashClockInit (
 }
 
 UINT64
-SplashNowMs (
+SplashNowUs (
   VOID
   )
 {
   if (mTscPerUs == 0) {
     SplashClockInit ();
   }
-  return (ReadTsc () / mTscPerUs) / 1000;
+  return ReadTsc () / mTscPerUs;
+}
+
+UINT64
+SplashNowMs (
+  VOID
+  )
+{
+  return SplashNowUs () / 1000;
 }
 
 #elif defined (__aarch64__)
@@ -119,14 +127,22 @@ SplashClockInit (
 }
 
 UINT64
-SplashNowMs (
+SplashNowUs (
   VOID
   )
 {
   if (mCntPerUs == 0) {
     SplashClockInit ();
   }
-  return (ReadCntVct () / mCntPerUs) / 1000;
+  return ReadCntVct () / mCntPerUs;
+}
+
+UINT64
+SplashNowMs (
+  VOID
+  )
+{
+  return SplashNowUs () / 1000;
 }
 
 #else

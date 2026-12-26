@@ -217,7 +217,8 @@
   与本项目 MIT 许可兼容；本项目继续以 MIT 发布自有代码，移植文件维持
   BSD-2-Clause。
 - 已移植文件（`mjpeg_decoder.c`、`mp4_decoder.c`、`gif_decoder.c`、`png_decoder.c`、
-  `vbg_decoder.c`、`anim.c`、`anim.h`、`anim_decode.h`、`tools/vbg_encode.py`）：
+  `vbg_decoder.c`、`anim.c`、`anim.h`、`anim_decode.h`、`src/splash_wc.c`、
+  `tools/vbg_encode.py`）：
   - 文件头保留原版权声明，并注明来源 URL、上游提交
     `2b03e996a10ff9e82cd58feb094fa1b1376d3679`、SPDX 标识（BSD-2-Clause）与修改说明；
   - 仓库保留与上游一致的许可全文 `LICENSES/BSD-2-Clause.txt`；`NOTICE` 汇总第三方
@@ -241,8 +242,9 @@
 - `splash_media.c` / `splash_media.h`：`\EFI\MW\splash.*` 枚举、内容嗅探、分类/排序、候选循环与播放/停留调度；
 - `decoders/`：PNG、BMP、GIF、JPEG/MJPEG、MP4 容器、VBG 解码器与 `anim.c` 分派；
 - `tools/vbg_encode.py`：VBG 编码工具（从视频生成 `.vbg`，需 Python 3 + numpy + ffmpeg）；
-- `splash_gfx.c` / `splash_gfx.h`：GOP 表面定位、内嵌 logo 绘制、cover 映射与像素格式转换；
-- `splash_input.c` / `splash_input.h`：单调毫秒时钟（x86 TSC / AArch64 CNTVCT）与 `ConIn` 按键轮询。
+- `splash_gfx.c` / `splash_gfx.h`：GOP 表面定位、内嵌 logo 绘制、cover 渲染；32 位 ARGB 回缓冲 + 呈现择优（BGRA `CopyMem` / RGBA swap / GOP `Blt`）、不透明媒体快路径与 BitMask 预计算查找表；
+- `splash_wc.c` / `splash_wc.h`：帧缓存 WC 设置（CPU Arch Protocol；x86_64 另尝试 MTRR/PAT，移植自 Visor-BootManager）；
+- `splash_input.c` / `splash_input.h`：单调微秒/毫秒时钟（x86 TSC / AArch64 CNTVCT）与 `ConIn` 按键轮询。
 
 启动流程：
 
@@ -345,3 +347,4 @@
 | 2026-12-26 | 继续移植 Visor 同等媒体能力：新增 `src/decoders/vbg_decoder.c`（VBG v1–v3：关键帧/flat delta/瓦片差分/运动补偿）与 `tools/vbg_encode.py`，识别 `VISORVBG` 并纳入视频优先级；QEMU 验证 v1/v3、含/不含运动补偿、按键跳过、优先级与损坏回退 |
 | 2026-12-26 | 移植许可复核：统一 VBG 相关文档/注释表述，补充源文件归属、`NOTICE`/`LICENSES` 引用与源代码/二进制再分发随附要求 |
 | 2026-12-26 | 新增 `test/media/` 合成测试媒体（PNG/PNG-Alpha/BMP24/BMP32/JPEG/JPEG-Gray/GIF/MP4/VBG v1–v3）与 `test/gen_test_media.py`，附 `test/README.md` 说明；全部样例经 QEMU 验证 |
+| 2026-12-26 | 播放输出性能优化：采用 Visor 风格回缓冲渲染 + 帧缓存 WC（`splash_wc.c`）+ CopyMem/GOP Blt 呈现择优、不透明媒体快路径与 BitMask 查找表；QEMU 全部测试媒体回归通过 |

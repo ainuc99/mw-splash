@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // =============================================================================
-// splash_input.h —— 单调毫秒时钟与 ConIn 按键检测
+// splash_input.h —— 单调时钟与 ConIn 按键检测
 // =============================================================================
 
 #ifndef MW_SPLASH_INPUT_H_
@@ -11,6 +11,11 @@
 
 VOID
 SplashClockInit (
+  VOID
+  );
+
+UINT64
+SplashNowUs (
   VOID
   );
 

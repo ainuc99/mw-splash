@@ -10,8 +10,8 @@ this work.
 
 ## Third-party code
 
-The following decoder and host-tool files are derived from Visor-BootManager
-(https://github.com/IO-ZetZor/Visor-BootManager, commit
+The following decoder, host-tool and framebuffer helper files are derived from
+Visor-BootManager (https://github.com/IO-ZetZor/Visor-BootManager, commit
 2b03e996a10ff9e82cd58feb094fa1b1376d3679), Copyright (c) 2026, IO-ZetZor, and
 remain licensed under the BSD 2-Clause License (full text in
 `LICENSES/BSD-2-Clause.txt`):
@@ -24,6 +24,7 @@ remain licensed under the BSD 2-Clause License (full text in
 - `src/decoders/anim.c`
 - `src/decoders/anim.h`
 - `src/decoders/anim_decode.h`
+- `src/splash_wc.c`
 - `tools/vbg_encode.py`
 
 These files are modified ports/adaptations of the upstream sources and remain

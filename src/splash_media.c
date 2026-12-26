@@ -694,7 +694,8 @@ SplashPlayAnimation (
   IN anim_t             *Anim,
   IN MW_SPLASH_SURFACE  *Surface,
   IN MW_SPLASH_BLIT     *Blit,
-  IN UINTN               Delay
+  IN UINTN               Delay,
+  IN BOOLEAN             Opaque
   )
 {
   UINT64  NextMs;
@@ -743,7 +744,7 @@ SplashPlayAnimation (
         if (!anim_advance_n (Anim, Skip)) {
           break;
         }
-        SplashBlitDraw (Surface, Blit, Anim->canvas);
+        SplashBlitDraw (Surface, Blit, Anim->canvas, Opaque);
         NewHold  = SplashFrameDelayMs (Anim->cur_delay);
         NowAfter = SplashNowMs ();
         if (Scheduled <= NowAfter) {
@@ -845,7 +846,12 @@ SplashTryCandidate (
       SplashFreeImage (Image);
       return FALSE;
     }
-    SplashBlitDraw (Surface, &Blit, Image->pixels);
+    SplashBlitDraw (
+      Surface,
+      &Blit,
+      Image->pixels,
+      Candidate->Format != SplashFmtPng
+      );
     SplashHoldImage (MW_SPLASH_STATIC_HOLD_MS);
     SplashBlitFree (&Blit);
     SplashFreeImage (Image);
@@ -885,8 +891,13 @@ SplashTryCandidate (
     return FALSE;
   }
 
-  SplashBlitDraw (Surface, &Blit, Anim->canvas);
-  SplashPlayAnimation (Anim, Surface, &Blit, Anim->cur_delay);
+  {
+    BOOLEAN  Opaque = (Candidate->Format == SplashFmtMp4) ||
+                      (Candidate->Format == SplashFmtVbg);
+
+    SplashBlitDraw (Surface, &Blit, Anim->canvas, Opaque);
+    SplashPlayAnimation (Anim, Surface, &Blit, Anim->cur_delay, Opaque);
+  }
   SplashBlitFree (&Blit);
   anim_free (Anim);
   return TRUE;
