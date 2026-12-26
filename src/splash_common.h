@@ -23,7 +23,7 @@
 //
 // 媒体文件与解码安全上限（与 docs/SPLASH_MEDIA_REQUIREMENTS.md 一致）
 //
-#define MW_SPLASH_MAX_FILE_SIZE  (128ULL * 1024 * 1024)
+#define MW_SPLASH_MAX_FILE_SIZE  (256ULL * 1024 * 1024)
 #define MW_SPLASH_MAX_DIM        8192u
 #define MW_SPLASH_MAX_PIXELS     (16u * 1024u * 1024u)
 #define MW_SPLASH_MAX_FRAMES     16384u

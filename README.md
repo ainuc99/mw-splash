@@ -118,7 +118,7 @@ cp build/x86_64/mw-splash.efi /path/to/esp/EFI/BOOT/BOOTX64.EFI
 | 静态图片 | **BMP** | 未压缩 24/32bpp、bottom-up |
 | 静态图片 | **JPEG** | baseline（SOF0/SOF1）；不支持 progressive |
 
-限制：文件 ≤128 MiB；单帧尺寸 ≤8192×8192、像素总数 ≤16M、帧数 ≤16384；媒体画面
+限制：文件 ≤256 MiB；单帧尺寸 ≤8192×8192、像素总数 ≤16M、帧数 ≤16384；媒体画面
 按 cover（等比铺满、居中裁剪）全屏显示，不叠加文字/logo，无音频，不支持调色板 PNG。
 详细需求、格式边界与验收矩阵见
 [`docs/SPLASH_MEDIA_REQUIREMENTS.md`](docs/SPLASH_MEDIA_REQUIREMENTS.md)。
