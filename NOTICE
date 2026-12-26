@@ -7,3 +7,25 @@ its derived bitmap data in `src/SplashLogo.h`) are brand assets of the Multiware
 project. The MIT License does not grant permission to use them as trademarks,
 except as required for reasonable and customary use in describing the origin of
 this work.
+
+## Third-party code
+
+The following decoder files are derived from Visor-BootManager
+(https://github.com/IO-ZetZor/Visor-BootManager, commit
+2b03e996a10ff9e82cd58feb094fa1b1376d3679), Copyright (c) 2026, IO-ZetZor, and
+are licensed under the BSD 2-Clause License (full text in
+`LICENSES/BSD-2-Clause.txt`):
+
+- `src/decoders/mjpeg_decoder.c`
+- `src/decoders/mp4_decoder.c`
+- `src/decoders/gif_decoder.c`
+- `src/decoders/png_decoder.c`
+- `src/decoders/anim.c`
+- `src/decoders/anim.h`
+- `src/decoders/anim_decode.h`
+
+`src/decoders/jpeg_image.c` and `src/decoders/bmp_decoder.c` are mw-splash
+adapters; `jpeg_image.c` uses the MJPEG decoder interface above.
+
+Bundled gnu-efi sources in `third_party/gnu-efi/` retain their own licenses;
+see `third_party/gnu-efi/LICENSE` and `third_party/gnu-efi/licenses/`.

@@ -42,7 +42,19 @@ GNUE_DIR      := third_party/gnu-efi
 GNUE_ARCH_DIR := $(GNUE_DIR)/$(ARCH)
 BUILD_DIR     := build/$(ARCH)
 APP           := mw-splash
-APP_OBJ       := $(BUILD_DIR)/$(APP).o
+APP_SRCS      := \
+  src/mw-splash.c \
+  src/splash_gfx.c \
+  src/splash_input.c \
+  src/splash_media.c \
+  src/decoders/anim.c \
+  src/decoders/bmp_decoder.c \
+  src/decoders/gif_decoder.c \
+  src/decoders/jpeg_image.c \
+  src/decoders/mjpeg_decoder.c \
+  src/decoders/mp4_decoder.c \
+  src/decoders/png_decoder.c
+APP_OBJS      := $(patsubst %.c,$(BUILD_DIR)/%.o,$(APP_SRCS))
 APP_SO        := $(BUILD_DIR)/$(APP).so
 APP_EFI       := $(BUILD_DIR)/$(APP).efi
 
@@ -69,7 +81,7 @@ COMMON_CFLAGS := \
   -std=c11 -O2 -g \
   -Wall -Wextra -Wstrict-prototypes \
   -ffreestanding -fno-stack-protector -fno-strict-aliasing \
-  -fno-merge-all-constants -fPIE \
+  -fno-merge-all-constants -fshort-wchar -fPIE \
   -DCONFIG_$(ARCH) $(INCLUDES)
 
 ifeq ($(ARCH),x86_64)
@@ -115,11 +127,12 @@ gnuefi:
 $(BUILD_DIR):
 	@mkdir -p $(BUILD_DIR)
 
-$(APP_OBJ): src/mw-splash.c src/SplashLogo.h src/MwVersion.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILD_DIR)/%.o: %.c | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
-$(APP_SO): $(APP_OBJ) gnuefi
-	$(LD) $(LDFLAGS) $(APP_OBJ) -o $@ $(LDLIBS)
+$(APP_SO): $(APP_OBJS) gnuefi
+	$(LD) $(LDFLAGS) $(APP_OBJS) -o $@ $(LDLIBS)
 
 $(APP_EFI): $(APP_SO)
 	$(OBJCOPY) -j .text -j .sdata -j .data -j .dynamic -j .rodata \
@@ -138,3 +151,5 @@ clean:
 	rm -rf build
 	rm -rf $(GNUE_DIR)/x86_64 $(GNUE_DIR)/ia32 $(GNUE_DIR)/aarch64
 	rm -f $(GNUE_DIR)/lib/ms_va_print.c
+
+-include $(APP_OBJS:.o=.d)

@@ -3,8 +3,9 @@
 云固件（Multiware）自定义开机画面（splash）引导加载器。
 
 `mw-splash` 是 ESP 上的 UEFI 默认引导文件（`EFI/BOOT/BOOTX64.EFI` / `BOOTIA32.EFI` /
-`BOOTAA64.EFI`）：进入后立即把内嵌 logo 居中绘制到 GOP 帧缓存，随后链式加载云固件
-主程序 `\EFI\MW\MW.<arch>.efi`（不存在时回退 `\EFI\MW\MW.efi`）。
+`BOOTAA64.EFI`）：进入后优先查找并播放/显示 ESP 上的自定义媒体 `\EFI\MW\splash.*`
+（视频优先、图片其次，按内容识别格式），没有可用媒体时显示内嵌 logo；随后链式加载
+云固件主程序 `\EFI\MW\MW.<arch>.efi`（不存在时回退 `\EFI\MW\MW.efi`）。
 
 本项目由 Multiware 云固件引导加载器移植而来，改用 **gnu-efi** 构建，并且
 **gnu-efi 源码已随仓库内置**（`third_party/gnu-efi/`）——无需配置 EDK2 环境，也无需
@@ -12,10 +13,13 @@
 
 ## 特性
 
-- 启动即显示 splash（直写 GOP 帧缓存，不依赖图像库/文件系统库）；
-- 内嵌 1bpp PackBits RLE logo，运行期只做行程解码并按位直写，不分配缩放缓冲；
-- 支持 BGRA / RGBA / BitMask 三种 GOP 像素格式（黑白两色 R=G=B，无需换序）；
-- 按屏幕高度自动选择显示边长：`>1080` → 512、`801–1080` → 256、`<=800` → 128；
+- 自动查找 ESP 的 `\EFI\MW\splash.*`，按**文件内容**识别格式（扩展名不参与判断）；
+- 优先级：视频/动态媒体（MP4/MJPEG、GIF）> 静态图片（PNG、BMP、JPEG）> 内嵌 logo；
+- 视频/GIF 播放一遍后链式加载主程序；静态图片从首帧显示起停留 3 秒后加载；
+- 播放/停留期间按任意键立即结束 splash，直接跳转主程序；
+- 媒体损坏/不支持/超限时逐级降级回退，不阻塞主程序启动；
+- 内嵌 1bpp PackBits RLE logo 兜底（运行期行程解码并按位直写，不分配缩放缓冲）；
+- 支持 BGRA / RGBA / BitMask 三种 GOP 像素格式；媒体按 cover（等比铺满、居中裁剪）全屏显示；
 - 链式加载 `\EFI\MW\MW.<arch>.efi`，不存在时回退 `\EFI\MW\MW.efi`；
 - 支持 X64 / IA32 / AArch64 三种架构；
 - 无 EDK2 依赖、无外部网络依赖（gnu-efi 已内置）。
@@ -24,13 +28,19 @@
 
 | 路径 | 说明 |
 |---|---|
-| `src/mw-splash.c` | 主逻辑：GOP 帧缓存定位/铺屏、1bpp RLE 解码直写、链式加载（含路径回退） |
-| `src/SplashLogo.h` | splash 数据（**生成物**，由 `make logo` 生成，勿手改） |
+| `src/mw-splash.c` | 入口与主程序链式加载（路径回退、错误处理） |
+| `src/splash_media.c` | `\EFI\MW\splash.*` 发现、内容嗅探、候选排序与播放/停留调度 |
+| `src/splash_gfx.c` | GOP 表面定位、内嵌 logo 绘制、cover 缩放与像素格式转换 |
+| `src/splash_input.c` | 单调毫秒时钟、任意键跳过检测 |
+| `src/decoders/` | 解码器：PNG/BMP/JPEG、GIF、MJPEG/MP4（含 Visor 移植文件，见许可） |
+| `src/SplashLogo.h` | 内嵌 logo 数据（**生成物**，由 `make logo` 生成，勿手改） |
 | `src/MwVersion.h` | mw-splash 版本号（独立维护） |
-| `assets/mw-logo.png` | splash 源图（换图后运行 `make logo`） |
-| `tools/gen_splash_logo.py` | splash 生成器（需 Python 3 + Pillow，仅生成期使用） |
+| `assets/mw-logo.png` | 内嵌 logo 源图（换图后运行 `make logo`） |
+| `tools/gen_splash_logo.py` | 内嵌 logo 生成器（需 Python 3 + Pillow，仅生成期使用） |
 | `third_party/gnu-efi/` | 内置的 gnu-efi 源码（含许可，见其 `LICENSE` 与 `third_party/README.md`） |
+| `LICENSES/BSD-2-Clause.txt` | 移植自 Visor-BootManager 的解码器文件许可文本 |
 | `Makefile` | 使用内置 gnu-efi 构建（X64 / IA32 / AArch64） |
+| `docs/SPLASH_MEDIA_REQUIREMENTS.md` | 动态背景/视频支持的需求、设计与验证说明 |
 
 ## 构建（Linux / WSL）
 
@@ -77,6 +87,35 @@ cp build/x86_64/mw-splash.efi /path/to/esp/EFI/BOOT/BOOTX64.EFI
 
 ## 自定义 splash
 
+### 图片 / 视频背景（`\EFI\MW\splash.*`）
+
+把背景媒体放入 ESP 的 `\EFI\MW\` 目录，文件名以 `splash.` 开头即可（如
+`splash.mp4`、`splash.png`、`splash.dat`）。扩展名**不参与**格式判断，加载器按文件
+内容识别实际格式。
+
+- 搜索范围：加载器所在 ESP 的 `\EFI\MW\` 直接子文件（大小写不敏感，不递归子目录）；
+- 优先级：**视频/动态媒体 > 静态图片 > 内嵌 logo**；同类别多个候选按文件名升序逐个
+  尝试，失败继续下一个，全部失败回退内嵌 logo；
+- 视频/GIF 只播放一遍，播完后链式加载主程序；静态图片从首帧显示起停留 **3 秒**后
+  链式加载；
+- 播放/停留期间按**任意键**立即结束 splash 并跳转主程序；
+- 无可用 GOP 帧缓存时跳过媒体播放与等待，直接链式加载；
+- 解码失败、格式不支持或超出上限时自动降级，不会卡死或阻止主程序启动。
+
+| 类别 | 支持格式 | 说明 |
+|---|---|---|
+| 视频/动态 | **MP4（ISO BMFF）** | 视频轨必须为 **MJPEG**（baseline JPEG）；不支持 H.264/H.265/HEVC；无音频（静音）；可用 `ffmpeg -c:v mjpeg` 转码 |
+| 视频/动态 | **GIF87a/89a** | 动画 GIF 按动态媒体处理（优先于静态图片）；支持透明/帧处置/帧延时；只播放一遍 |
+| 静态图片 | **PNG** | 8/16-bit 灰度、8-bit RGB、8-bit 灰度+Alpha、8-bit RGBA、非隔行与 Adam7；不支持调色板 PNG |
+| 静态图片 | **BMP** | 未压缩 24/32bpp、bottom-up |
+| 静态图片 | **JPEG** | baseline（SOF0/SOF1）；不支持 progressive |
+
+限制：文件 ≤128 MiB；单帧尺寸 ≤8192×8192、像素总数 ≤16M、帧数 ≤16384；媒体画面
+按 cover（等比铺满、居中裁剪）全屏显示，不叠加文字/logo，无音频，不支持 VBG 与调色板 PNG。
+详细需求、格式边界与验收矩阵见
+[`docs/SPLASH_MEDIA_REQUIREMENTS.md`](docs/SPLASH_MEDIA_REQUIREMENTS.md)。
+
+### 内置 logo（无可用媒体时的默认画面）
 1. 替换 `assets/mw-logo.png`（建议使用黑白 logo；生成器会从四周 flood fill 去除外侧
    白底，再二值化并缩放到 512×512，最后 1bpp 打包 + PackBits RLE）；
 2. 重新生成头文件并构建：
@@ -119,11 +158,20 @@ make EXTRA_CFLAGS=-DMW_SPLASH_DEBUG
 
 - 构建：Ubuntu 22.04（WSL2）、GCC 11.4、binutils 2.38 下 X64 / IA32 / AArch64 均无告警
   编译链接通过；
-- 运行：QEMU q35 + 系统 `/usr/share/OVMF/` 固件，1280×800 抓屏确认黑色背景居中显示
-  白色「云固件」logo，并成功链式加载 / 启动 `\EFI\MW\MW.x64.efi`。
+- QEMU q35 + 系统 `/usr/share/OVMF/`（1280×800）实测：
+  - 无媒体：内嵌 logo 居中显示并快速链式加载 `\EFI\MW\MW.x64.efi`；
+  - PNG（含透明/灰度）/ BMP（24/32bpp）/ JPEG：全屏 cover 显示，停留约 3 秒后加载；
+  - GIF（3 帧 900ms）与 MJPEG MP4（2 秒）：按帧播放一遍后加载；
+  - 视频与图片共存时视频优先；H.264/损坏候选回退到图片/内嵌 logo；
+  - 内容与扩展名不一致（如 `splash.png` 为 MP4）按内容处理；
+  - 播放/停留期间按任意键立即跳过；播放开始前已排队按键被清空；
+  - `splash.*` 大小写不敏感；无后缀 `splash` 文件不匹配。
 
 ## 许可
 
-项目代码采用 MIT 许可，见 `LICENSE`。`third_party/gnu-efi/` 内的 gnu-efi 源码保留
-其原有许可（详见 `third_party/gnu-efi/LICENSE` 与 `third_party/gnu-efi/licenses/`）。
+项目代码采用 MIT 许可，见 `LICENSE`。移植自 Visor-BootManager 的解码器文件
+（`src/decoders/mjpeg_decoder.c`、`mp4_decoder.c`、`gif_decoder.c`、`png_decoder.c`、
+`anim.c`、`anim.h`、`anim_decode.h`）采用 BSD-2-Clause，版权与许可文本见 `NOTICE`
+与 `LICENSES/BSD-2-Clause.txt`。`third_party/gnu-efi/` 内的 gnu-efi 源码保留其原有
+许可（详见 `third_party/gnu-efi/LICENSE` 与 `third_party/gnu-efi/licenses/`）。
 品牌名称与 logo 素材的使用说明见 `NOTICE`。
